@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local development. On Cloudflare these are secrets.
+INGEST_KEY=dev-key
+# Key for the administration commands, used only by scripts on the owner's PC (firmware/tools).
+ADMIN_KEY=dev-admin
+# Only on this PC: the site opens without a sign-in. Never set it on Cloudflare.
+OPEN_SITE=1

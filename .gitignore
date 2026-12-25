@@ -1,0 +1,17 @@
+# SolidCraft lock files
+.~*.lock
+# Python
+__pycache__/
+*.pyc
+# Firmware build output
+build/
+.pio/
+# Web
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.env
+# Secrets (Wi-Fi credentials, device API keys)
+secrets.*
+*secrets.h

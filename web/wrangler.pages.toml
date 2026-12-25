@@ -1,0 +1,19 @@
+# The published site (Cloudflare Pages). wrangler.toml is the one on this PC: a file of its own, so that
+# working locally can never touch the real data.  Publish:  ./deploy.sh
+name = "your-project"
+compatibility_date = "2025-09-24"
+pages_build_output_dir = "site"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sensori"
+database_id = "your-database-id"
+
+[vars]
+# Position for the outside temperature (Open-Meteo): your town is enough, not the house.
+OUTSIDE_LAT = "41.90"
+OUTSIDE_LON = "12.50"
+OUTSIDE_NAME = "Roma"
+# Cloudflare Access: whose sign-ins the Worker accepts. Not secrets, both are in the sign-in address.
+ACCESS_TEAM = "your-team"
+ACCESS_AUD = "your-application-audience"

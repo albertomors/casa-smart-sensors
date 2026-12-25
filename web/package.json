@@ -1,0 +1,13 @@
+{
+  "name": "casa-smart-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:init": "wrangler d1 execute sensori --local --file schema.sql",
+    "db:reset": "rm -rf .wrangler/state && npm run db:init",
+    "dev": "wrangler dev --port 8787 --ip 0.0.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.40.0"
+  }
+}
