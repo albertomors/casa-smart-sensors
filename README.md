@@ -42,6 +42,10 @@ PLA softens at about 55 °C: never put a sensor on a radiator.
 
 ![Where each part goes in the case](docs/wiring-case.png)
 
+A real one with the lid off, the same way round as the drawing. Here the resistors and the capacitor sit next to the charger, and the battery is soldered on without a plug:
+
+![Photo of a real sensor with the lid off](docs/sensor-inside.jpg)
+
 > [!WARNING]
 > - Never plug in the ESP32's own USB while the LiPo is connected.
 > - Check the LiPo's polarity before connecting it: it is often reversed.
