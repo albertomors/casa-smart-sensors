@@ -124,6 +124,10 @@ Nothing secret is in this repository. The Wi-Fi password lives only in each boar
 
 **Keep a copy of `.env` somewhere safe**: without the signing key, no sensor can be updated over Wi-Fi again.
 
+## License
+
+[MIT](LICENSE). The DM Sans font in `web/public/fonts/` has its own license, the [SIL Open Font License](https://openfontlicense.org).
+
 ## Changelog
 
 Changes to the sensor firmware. The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
