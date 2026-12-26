@@ -981,10 +981,11 @@ async function blink(id, request, env) {
 const hasOwnKey = (path, method) => (path === "/api/ingest" && method === "POST") || (path.startsWith("/api/firmware/") && method === "GET")
   || path.startsWith("/api/admin/") || /^\/api\/devices\/[0-9A-F]{12}\/admin$/.test(path);
 
+// The answer is a code for the person signed in, or false.
 let accessKeys = { at: 0, keys: [] };
 const fromBase64Url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 async function signedIn(request, env) {
-  if (env.OPEN_SITE === "1") return true;
+  if (env.OPEN_SITE === "1") return "local";
   const token = request.headers.get("cf-access-jwt-assertion");
   if (!token || !env.ACCESS_TEAM || !env.ACCESS_AUD) return false;
   try {
@@ -999,8 +1000,20 @@ async function signedIn(request, env) {
     if (!jwk) return false;
     const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
     const key = await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["verify"]);
-    return await crypto.subtle.verify(algorithm, key, fromBase64Url(sig), new TextEncoder().encode(`${head}.${body}`));
+    return await crypto.subtle.verify(algorithm, key, fromBase64Url(sig), new TextEncoder().encode(`${head}.${body}`)) && (claims.sub || "unknown");
   } catch { return false; }
+}
+
+// The site's news: the latest one this person has confirmed (null = none yet), and confirming one.
+async function newsSeen(person, env) {
+  const row = await env.DB.prepare(`SELECT news FROM news_seen WHERE person = ?`).bind(person).first();
+  return json({ seen: row?.news ?? null });
+}
+async function confirmNews(person, request, env) {
+  const { news } = await request.json();
+  if (!Number.isInteger(news) || news < 1 || news > 1e6) return json({ error: "bad value for news" }, 400);
+  await env.DB.prepare(`INSERT INTO news_seen (person, news) VALUES (?1, ?2) ON CONFLICT(person) DO UPDATE SET news = MAX(news, ?2)`).bind(person, news).run();
+  return json({ ok: true });
 }
 
 const isAdmin = (request, env) => !!env.ADMIN_KEY && request.headers.get("x-admin-key") === env.ADMIN_KEY;
@@ -1116,7 +1129,8 @@ export default {
     const path = url.pathname;
     const method = request.method;
     try {
-      if (!hasOwnKey(path, method) && !(await signedIn(request, env))) return new Response("Accesso non consentito.", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+      const person = hasOwnKey(path, method) ? null : await signedIn(request, env);
+      if (person === false) return new Response("Accesso non consentito.", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
       // A page of another site cannot make a signed-in browser change something here.
       const origin = request.headers.get("origin");
       if (method !== "GET" && origin && origin !== url.origin) return json({ error: "wrong origin" }, 403);
@@ -1124,6 +1138,8 @@ export default {
       if (path === "/api/ingest" && method === "POST") return await ingest(request, env);
       if (path === "/api/state" && method === "GET") return await state(env);
       if (path === "/api/history" && method === "GET") return await history(url, env);
+      if (path === "/api/news" && method === "GET") return await newsSeen(person, env);
+      if (path === "/api/news" && method === "POST") return await confirmNews(person, request, env);
       if (path === "/api/outside" && method === "GET") return await outside(env);
       let m = path.match(/^\/api\/devices\/([0-9A-F]{12})(\/place|\/undo-place|\/blink|\/unplugged|\/admin)?$/);
       if (m && m[2] === "/unplugged" && method === "POST") return await unplugged(m[1], env);

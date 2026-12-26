@@ -112,3 +112,9 @@ CREATE TABLE IF NOT EXISTS diagnostics (
   data       TEXT NOT NULL,                 -- JSON: voltages, times awake and on Wi-Fi, counts, settings in use
   PRIMARY KEY (device_id, ts)
 ) WITHOUT ROWID;
+
+-- The latest news each person has confirmed reading (public/news.js).
+CREATE TABLE IF NOT EXISTS news_seen (
+  person  TEXT PRIMARY KEY,                 -- Cloudflare Access's own code for them, not the email address
+  news    INTEGER NOT NULL
+);

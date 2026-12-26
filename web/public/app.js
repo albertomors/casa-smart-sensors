@@ -1,4 +1,5 @@
 import { HOUSE, ROOMS, labelPoint, roomAt, roomBox, roomById, roomCenter } from "/house.js";
+import { NEWS } from "/news.js";
 import { drawChart } from "/chart.js";
 
 const view = document.getElementById("view");
@@ -814,6 +815,7 @@ const RANGES = [[6, "6 ore"], [24, "24 ore"], [168, "7 giorni"], [720, "1 mese"]
 // Seasons by the calendar of the weather: three whole months each, from this first month.
 const SEASONS = [["primavera", "Primavera", 2], ["estate", "Estate", 5], ["autunno", "Autunno", 8], ["inverno", "Inverno", 11]];
 let range = 24;         // hours back from now, or the name of a season
+let hideOutside = false;   // leave the outside line out, so that the rooms fill the chart
 let lastYear = false;   // also draw the same period of a year earlier
 const YEAR = 365 * 86400;
 // A season is its latest one that has begun: the one going on now, or the last that ended.
@@ -839,11 +841,14 @@ async function yearBefore(roomId) {
   if (!h) return null;
   return Object.fromEntries(Object.entries(h.rooms).map(([id, pts]) => [id, pts.map(([t, v]) => [t + YEAR, v])]));
 }
+// The box under a chart that takes the outside line away.
+const outsideBox = () => `<label class="check"><input type="checkbox" id="no-outside" ${hideOutside ? "checked" : ""}>Nascondi temperatura esterna</label>`;
+const onOutsideBox = (again) => document.getElementById("no-outside").addEventListener("change", (ev) => { hideOutside = ev.target.checked; again(); });
 const faded = (color) => `color-mix(in srgb, ${color} 38%, transparent)`;
 const YEAR_NOTE = { some: `<span><i style="border-color:${faded("var(--ink)")}"></i>Linee chiare: lo stesso periodo un anno fa</span>`, none: `<span class="muted">Un anno fa non c'erano ancora misure per questo periodo.</span>` };
 
 function outsideSeries(bucket) {
-  if (!outside?.points?.length) return null;
+  if (hideOutside || !outside?.points?.length) return null;
   let out = outside.points;
   // Over long ranges the outside line is averaged like the rooms', so it stays readable.
   if (bucket > 3600) {
@@ -926,7 +931,8 @@ async function renderRoom(id) {
     if (bands.length) key.push(`<span><i class="heat-key"></i>Riscaldamento acceso (stima)</span>`);
     if (!host.isConnected) return;
     drawChart(host, series, { from: h.from, to: h.to, bands, limit: room.balcony ? null : { value: minTemp(id), label: "avviso freddo" }, empty: !points.length });
-    document.getElementById("key").innerHTML = key.join("");
+    document.getElementById("key").innerHTML = key.join("") + outsideBox();
+    onOutsideBox(() => renderRoom(id));
   } catch (e) {
     host.innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }
@@ -940,7 +946,7 @@ const hidden = new Set();
 function roomTabs(now) {
   const rooms = ROOMS.filter((r) => state.rooms[r.id]?.last_temp_ts != null || r.id === now || state.devices.some((d) => d.room === r.id));
   const tab = (href, text, on) => `<a href="#/${href}" class="${on ? "on" : ""}" ${on ? 'aria-current="page"' : ""}>${esc(text)}</a>`;
-  return `<nav class="room-tabs" aria-label="Grafici per stanza">${tab("confronto", "Tutte le stanze", !now)}${rooms.map((r) => tab(`stanza/${r.id}`, r.label, r.id === now)).join("")}</nav>`;
+  return `<nav class="room-tabs" aria-label="Grafici per stanza">${tab("grafici", "Tutte le stanze", !now)}${rooms.map((r) => tab(`stanza/${r.id}`, r.label, r.id === now)).join("")}</nav>`;
 }
 
 async function renderCompare() {
@@ -965,16 +971,17 @@ async function renderCompare() {
     const old = before ? rooms.filter((r) => !hidden.has(r.id) && before[r.id]?.length) : [];
     series.unshift(...old.map((r) => ({ label: `${r.label}, un anno fa`, color: faded(color(r)), points: before[r.id], maxGap: Math.max(h.bucket * 3, 3 * 3600) })));
     const out = outsideSeries(h.bucket);
-    if (out && !hidden.has("out")) series.push(out);
+    if (out) series.push(out);
     if (!series.some((s) => !s.dashed)) series.unshift({ label: "", color: "transparent", points: [] });
     const bands = heatingBands(h.heat);
     drawChart(host, series, { from: h.from, to: h.to, bands, empty: !rooms.length });
     const key = rooms.map((r) => `<button class="key ${hidden.has(r.id) ? "off" : ""}" data-id="${r.id}"><i style="border-color:${color(r)}"></i>${esc(r.label)}</button>`);
-    if (out) key.push(`<button class="key ${hidden.has("out") ? "off" : ""}" data-id="out"><i class="dash" style="border-color:var(--muted)"></i>Esterno</button>`);
+    if (out) key.push(`<span><i class="dash" style="border-color:var(--muted)"></i>Esterno</span>`);
     const keyHost = document.getElementById("key");
     if (bands.length) key.push(`<span><i class="heat-key"></i>Riscaldamento acceso (stima)</span>`);
     if (before) key.push(Object.values(before).some((p) => p.length) ? YEAR_NOTE.some : YEAR_NOTE.none);
-    keyHost.innerHTML = key.join("") + `<span class="muted">Clicca un nome per nascondere o mostrare la sua linea.</span>`;
+    keyHost.innerHTML = key.join("") + `<span class="muted">Clicca una stanza per nascondere o mostrare la sua linea.</span>` + outsideBox();
+    onOutsideBox(renderCompare);
     keyHost.querySelectorAll("button.key").forEach((b) => b.addEventListener("click", () => {
       hidden.has(b.dataset.id) ? hidden.delete(b.dataset.id) : hidden.add(b.dataset.id);
       renderCompare();
@@ -1353,7 +1360,7 @@ function render() {
   if (page !== "sensore" && page !== "sensori") openedSensor = null;
   if (page === "stanza") renderRoom(id);
   else if (page === "sensore") renderSensors(id);
-  else if (page === "confronto") renderCompare();
+  else if (page === "grafici" || page === "confronto") renderCompare();
   else if (page === "sensori") renderSensors(null);
   else if (page === "avvisi") renderAlerts();
   else if (page === "impostazioni") renderSettings();
@@ -1366,7 +1373,7 @@ function header() {
   const d = new Date(state.now * 1000);
   document.getElementById("updated").textContent = `Aggiornato alle ${two(d.getHours())}:${two(d.getMinutes())}`;
   const page = location.hash.split("/")[1] || "";
-  const items = [["", "Mappa", [""]], ["confronto", "Grafici", ["confronto", "stanza"]], ["sensori", "Sensori", ["sensori", "sensore"]],
+  const items = [["", "Mappa", [""]], ["grafici", "Grafici", ["grafici", "confronto", "stanza"]], ["sensori", "Sensori", ["sensori", "sensore"]],
     ["avvisi", state.alerts.length ? `Avvisi (${state.alerts.length})` : "Avvisi", ["avvisi"]],
     ["impostazioni", "Impostazioni", ["impostazioni"]], ["guida", "Guida", ["guida"]]];
   document.getElementById("nav").innerHTML = items.map(([href, text, pages]) =>
@@ -1415,3 +1422,22 @@ function refreshIfDue() {
 }
 setInterval(refreshIfDue, 5000);
 document.addEventListener("visibilitychange", refreshIfDue);
+
+// What changed since this person's last confirmation, once: the server remembers it, whatever device they use.
+// Someone new gets only the latest entry. Only the button confirms: closed with Esc, it comes back next time.
+async function showNews() {
+  const { seen } = await api("/api/news");
+  const fresh = seen == null ? NEWS.slice(0, 1) : NEWS.filter((n) => n.id > seen);
+  if (!fresh.length) return;
+  const box = document.createElement("dialog");
+  box.className = "news";
+  box.setAttribute("aria-labelledby", "news-title");
+  box.innerHTML = `<h1 id="news-title">Novità</h1><div class="news-list">${fresh.map((n) => `<p class="muted">${esc(n.date)}</p>
+    <ul>${n.items.map(([title, text]) => `<li><b>${esc(title)}</b>${esc(text)}</li>`).join("")}</ul>`).join("")}</div>
+    <button class="primary">Ho capito</button>`;
+  box.querySelector("button").addEventListener("click", () => { box.close(); api("/api/news", { method: "POST", body: { news: fresh[0].id } }).catch(() => {}); });
+  box.addEventListener("close", () => box.remove());
+  document.body.append(box);
+  box.showModal();
+}
+showNews().catch(() => {});

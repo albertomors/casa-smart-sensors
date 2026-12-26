@@ -28,8 +28,10 @@ body { overflow: hidden; display: grid; grid-template-columns: 196px minmax(0, 1
 main { height: 100%; padding: 22px 28px 24px 8px; overflow-x: hidden; display: flex; flex-direction: column; gap: 18px; min-width: 0; overflow: auto; }
 /* The menu sits on the page itself, same ground as the map: no panel, no divider. */
 .side { height: 100%; padding: 30px 12px 24px 18px; display: flex; flex-direction: column; gap: 6px; }
-/* A heading, not a menu item: a drawing, no link, and a line between it and the menu. */
-.brand { display: flex; align-items: center; gap: 6px; margin: 0 8px 14px 16px; padding: 4px 0 18px; border-bottom: 1px solid var(--rule); font-size: 18px; font-weight: 700; white-space: nowrap; cursor: default; user-select: none; }
+/* The name of the site, which leads back to the map, and a line between it and the menu. */
+.brand { display: flex; align-items: center; gap: 6px; margin: 0 8px 14px 16px; padding: 4px 0 18px; border-bottom: 1px solid var(--rule); font-size: 18px; font-weight: 700; white-space: nowrap; text-decoration: none; user-select: none; }
+.brand { position: relative; isolation: isolate; }
+.brand:hover::before { content: ""; position: absolute; inset: -14px -8px 8px -16px; z-index: -1; border-radius: 12px; background: var(--empty); }
 .brand img { flex: none; width: 46px; height: 46px; margin: -14px 0 -4px -8px; }
 #nav { display: flex; flex-direction: column; gap: 6px; }
 #nav a { display: block; padding: 12px 16px; border-radius: 12px; font-weight: 500; text-decoration: none; }
@@ -510,3 +512,18 @@ button.key:hover { background: var(--hover); border-radius: 8px; }
   .help .panel h2 { font-size: 19px; }
   .help p, .help ul { font-size: 17px; }
 }
+
+.chart-key .check { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; padding: 4px 8px; border-radius: 8px; color: var(--ink); cursor: pointer; }
+.chart-key .check:hover { background: var(--hover); }
+
+/* ---------- news window ---------- */
+.news { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 28px 32px; border: 0; border-radius: var(--radius); background: var(--panel); color: var(--ink); }
+.news[open] { display: flex; flex-direction: column; }
+.news::backdrop { background: rgb(34 32 26 / .45); }
+.news h1 { margin: 0; }
+.news-list { overflow: auto; min-height: 0; }
+.news p { margin: 4px 0 16px; }
+.news ul { list-style: none; margin: 0 0 22px; padding: 0; display: grid; gap: 14px; }
+.news li b { display: block; }
+.news button { flex: none; align-self: flex-end; }
+.news button:hover { background: #45413a; }

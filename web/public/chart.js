@@ -14,6 +14,9 @@ function niceStep(span, target) {
   return 10 * pow;
 }
 
+const MARGIN = 1;       // °C
+const LEAST_SPAN = 3;   // °C: closer than this, the sensor's own steps of 0.06 °C would look like real changes
+
 const two = (n) => String(n).padStart(2, "0");
 
 function timeTicks(from, to) {
@@ -47,15 +50,15 @@ export function drawChart(host, series, options) {
   host.append(svg);
 
   const all = series.flatMap((s) => s.points.filter((p) => p[1] != null && p[0] >= options.from).map((p) => p[1]));
-  if (options.limit) all.push(options.limit.value);
   if (!all.length || options.empty) {
     svg.append(el("text", { x: W / 2, y: H / 2, "text-anchor": "middle", class: "chart-empty" }, "Nessuna misura in questa stanza nel periodo scelto"));
     return;
   }
   let lo = Math.min(...all), hi = Math.max(...all);
-  const step = niceStep(Math.max(hi - lo, 2), 5);
-  lo = Math.floor((lo - 0.3) / step) * step;
-  hi = Math.ceil((hi + 0.3) / step) * step;
+  // One degree of room above and below, and never less than LEAST_SPAN in all.
+  const more = Math.max(MARGIN, (LEAST_SPAN - (hi - lo)) / 2);
+  lo -= more; hi += more;
+  const step = niceStep(hi - lo, 6);
 
   const x = (t) => pad.l + ((t - options.from) / (options.to - options.from)) * (W - pad.l - pad.r);
   const y = (v) => H - pad.b - ((v - lo) / (hi - lo)) * (H - pad.t - pad.b);
@@ -65,15 +68,17 @@ export function drawChart(host, series, options) {
     const x0 = Math.max(a, options.from), x1 = Math.min(b, options.to);
     if (x1 > x0) svg.append(el("rect", { x: x(x0), y: pad.t, width: Math.max(x(x1) - x(x0), 1), height: H - pad.t - pad.b, class: "chart-band" }));
   }
-  for (let v = lo; v <= hi + 1e-9; v += step) {
+  svg.append(el("line", { x1: pad.l, x2: W - pad.r, y1: H - pad.b, y2: H - pad.b, class: "chart-axis" }));
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) {
     svg.append(el("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: "chart-grid" }));
-    svg.append(el("text", { x: pad.l - 8, y: y(v) + 4, "text-anchor": "end", class: "chart-tick" }, `${Math.round(v * 10) / 10}°`));
+    svg.append(el("text", { x: pad.l - 8, y: y(v) + 4, "text-anchor": "end", class: "chart-tick" }, `${String(Math.round(v * 10) / 10).replace(".", ",")}°`));
   }
   for (const [t, label] of timeTicks(options.from, options.to)) {
     svg.append(el("line", { x1: x(t), x2: x(t), y1: H - pad.b, y2: H - pad.b + 4, class: "chart-axis" }));
     svg.append(el("text", { x: x(t), y: H - 8, "text-anchor": "middle", class: "chart-tick" }, label));
   }
-  if (options.limit) {
+  // The limit never stretches the chart: it is drawn when it falls inside.
+  if (options.limit && options.limit.value > lo && options.limit.value < hi) {
     svg.append(el("line", { x1: pad.l, x2: W - pad.r, y1: y(options.limit.value), y2: y(options.limit.value), class: "chart-limit" }));
     svg.append(el("text", { x: pad.l + 6, y: y(options.limit.value) + 13, "text-anchor": "start", class: "chart-limit-label" }, options.limit.label));
   }
