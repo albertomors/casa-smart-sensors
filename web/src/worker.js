@@ -871,11 +871,11 @@ async function calibrationAlerts(devices, env, t) {
 // How far before a chart's beginning the heating is worked out: it may have been on already.
 const HEAT_LEAD_S = 12 * 3600;
 
-function bucketFor(hours) {
-  // Keep a chart to a few hundred points whatever the range.
-  if (hours <= 6) return 600;
-  // Half an hour from a day on: two sensors in one room wake at different moments and must land in one bucket to be averaged.
-  if (hours <= 48) return 1800;
+// How many seconds one point of a chart covers; `single` is the size that keeps single measures.
+function bucketFor(hours, single) {
+  // Up to two days the line shows the measures themselves, the same ones the heating is worked out from.
+  if (hours <= 48) return single;
+  // Longer ranges are averaged, to keep a chart to a few hundred points.
   if (hours <= 24 * 8) return 3600;
   if (hours <= 24 * 32) return 3 * 3600;
   return 24 * 3600; // whole days, so day and night do not zigzag
@@ -891,7 +891,10 @@ async function history(url, env) {
   const from = Number(url.searchParams.get("from")), to = Number(url.searchParams.get("to"));
   const set = Number.isFinite(from) && Number.isFinite(to) && from > 0 && to > from;
   const hours = Math.min(Math.max(set ? (to - from) / 3600 : Number(url.searchParams.get("hours")) || 24, 1), 24 * 400);
-  const bucket = bucketFor(hours);
+  // Two sensors in one room wake at different moments and must land in one bucket to be averaged:
+  // as long as the slowest sensor's interval, between five minutes and half an hour.
+  const slowest = (await env.DB.prepare(`SELECT MAX(interval_min) AS m FROM devices`).first())?.m || 5;
+  const single = Math.min(Math.max(slowest * 60, 300), 1800), bucket = bucketFor(hours, single);
   // The same window some days back, to set a period against the same one a year earlier.
   const back = Math.min(Math.max(Math.round(Number(url.searchParams.get("back_days")) || 0), 0), 3660) * 86400;
   const t = (set ? to : now()) - back;
@@ -903,11 +906,11 @@ async function history(url, env) {
      WHERE r.temp_c IS NOT NULL AND (?3 IS NULL OR p.room = ?3)
      GROUP BY p.room, k ORDER BY k`;
   const read = (size, start, which) => env.DB.prepare(sql).bind(size, start, which, t).all();
-  // The thermostat acts on single measures: averages of half an hour hide the moments it starts at.
-  // So its room also comes five minutes at a time (sensors sharing it are still averaged), for ranges
+  // The thermostat acts on single measures: averages hide the moments it starts at.
+  // So its room also comes one measure at a time (sensors sharing it are still averaged), for ranges
   // fine enough to see the heating go on and off.
   const thermo = bucket <= 3600 && !back ? (await getHeating(env)).room : null;
-  const [{ results }, heat] = await Promise.all([read(bucket, t - hours * 3600, room), thermo ? read(300, t - hours * 3600 - HEAT_LEAD_S, thermo) : null]);
+  const [{ results }, heat] = await Promise.all([read(bucket, t - hours * 3600, room), thermo ? read(single, t - hours * 3600 - HEAT_LEAD_S, thermo) : null]);
   const rooms = {}, point = (r) => [r.t, Math.round(r.temp * 100) / 100];
   for (const r of results) (rooms[r.room] ||= []).push(point(r));
   return json({ bucket, from: t - hours * 3600, to: t, rooms, heat: heat ? heat.results.map(point) : [] });
