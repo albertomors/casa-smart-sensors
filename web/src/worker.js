@@ -1,6 +1,7 @@
 // API for the temperature sensors and the dashboard.
 // Static files in ./public are served by the platform; only /api/* reaches this code.
 
+import { roomLine } from "./rooms.js";
 import { median, percentAtRest, percentCharging, percentSettling, SETTLING_S } from "./battery.js";
 import { learn, predict, sigma } from "./clock.js";
 
@@ -871,10 +872,9 @@ async function calibrationAlerts(devices, env, t) {
 // How far before a chart's beginning the heating is worked out: it may have been on already.
 const HEAT_LEAD_S = 12 * 3600;
 
-// How many seconds one point of a chart covers; `single` is the size that keeps single measures.
-function bucketFor(hours, single) {
-  // Up to two days the line shows the measures themselves, the same ones the heating is worked out from.
-  if (hours <= 48) return single;
+// How many seconds one point of a chart covers. 0 = the measures themselves, the same ones the heating is worked out from.
+function bucketFor(hours) {
+  if (hours <= 48) return 0;
   // Longer ranges are averaged, to keep a chart to a few hundred points.
   if (hours <= 24 * 8) return 3600;
   if (hours <= 24 * 32) return 3 * 3600;
@@ -891,29 +891,33 @@ async function history(url, env) {
   const from = Number(url.searchParams.get("from")), to = Number(url.searchParams.get("to"));
   const set = Number.isFinite(from) && Number.isFinite(to) && from > 0 && to > from;
   const hours = Math.min(Math.max(set ? (to - from) / 3600 : Number(url.searchParams.get("hours")) || 24, 1), 24 * 400);
-  // Two sensors in one room wake at different moments and must land in one bucket to be averaged:
-  // as long as the slowest sensor's interval, between five minutes and half an hour.
-  const slowest = (await env.DB.prepare(`SELECT MAX(interval_min) AS m FROM devices`).first())?.m || 5;
-  const single = Math.min(Math.max(slowest * 60, 300), 1800), bucket = bucketFor(hours, single);
+  const bucket = bucketFor(hours);
   // The same window some days back, to set a period against the same one a year earlier.
   const back = Math.min(Math.max(Math.round(Number(url.searchParams.get("back_days")) || 0), 0), 3660) * 86400;
-  const t = (set ? to : now()) - back;
-  // Each point stands at the mean moment of its readings.
-  const sql = `SELECT p.room AS room, CAST(r.ts / ?1 AS INTEGER) AS k, CAST(AVG(r.ts) AS INTEGER) AS t, AVG(r.temp_c + d.offset_c) AS temp
-     FROM placements p
-     CROSS JOIN readings r ON r.device_id = p.device_id AND r.ts >= MAX(p.from_ts + ${SETTLE_S}, ?2) AND r.ts <= MIN(COALESCE(p.to_ts - 1, ?4), ?4)
+  const t = (set ? to : now()) - back, start = t - hours * 3600;
+  const measures = `FROM placements p
+     CROSS JOIN readings r ON r.device_id = p.device_id AND r.ts >= MAX(p.from_ts + ${SETTLE_S}, ?1) AND r.ts <= MIN(COALESCE(p.to_ts - 1, ?2), ?2)
      JOIN devices d ON d.id = r.device_id
-     WHERE r.temp_c IS NOT NULL AND (?3 IS NULL OR p.room = ?3)
-     GROUP BY p.room, k ORDER BY k`;
-  const read = (size, start, which) => env.DB.prepare(sql).bind(size, start, which, t).all();
-  // The thermostat acts on single measures: averages hide the moments it starts at.
-  // So its room also comes one measure at a time (sensors sharing it are still averaged), for ranges
-  // fine enough to see the heating go on and off.
+     WHERE r.temp_c IS NOT NULL AND (?3 IS NULL OR p.room = ?3)`;
+  const single = async (since, which) => {
+    const { results } = await env.DB.prepare(`SELECT p.room AS room, r.device_id AS device, r.ts AS ts, r.temp_c + d.offset_c AS temp ${measures} ORDER BY r.ts`).bind(since, t, which).all();
+    const by = {};
+    for (const r of results) (by[r.room] ||= []).push(r);
+    return Object.fromEntries(Object.entries(by).map(([id, list]) => [id, roomLine(list).map(round)]));
+  };
+  // Each averaged point stands at the mean moment of its readings.
+  const averaged = async () => {
+    const { results } = await env.DB.prepare(`SELECT p.room AS room, CAST(r.ts / ?4 AS INTEGER) AS k, CAST(AVG(r.ts) AS INTEGER) AS t, AVG(r.temp_c + d.offset_c) AS temp ${measures} GROUP BY p.room, k ORDER BY k`).bind(start, t, room, bucket).all();
+    const by = {};
+    for (const r of results) (by[r.room] ||= []).push(round([r.t, r.temp]));
+    return by;
+  };
+  const round = ([at, v]) => [at, Math.round(v * 100) / 100];
+  // The thermostat acts on single measures: averages hide the moments it starts at. So its room also
+  // comes measure by measure, for ranges fine enough to see the heating go on and off.
   const thermo = bucket <= 3600 && !back ? (await getHeating(env)).room : null;
-  const [{ results }, heat] = await Promise.all([read(bucket, t - hours * 3600, room), thermo ? read(single, t - hours * 3600 - HEAT_LEAD_S, thermo) : null]);
-  const rooms = {}, point = (r) => [r.t, Math.round(r.temp * 100) / 100];
-  for (const r of results) (rooms[r.room] ||= []).push(point(r));
-  return json({ bucket, from: t - hours * 3600, to: t, rooms, heat: heat ? heat.results.map(point) : [] });
+  const [rooms, heat] = await Promise.all([bucket ? averaged() : single(start, room), thermo ? single(start - HEAT_LEAD_S, thermo) : {}]);
+  return json({ bucket, from: start, to: t, rooms, heat: heat[thermo] || [] });
 }
 
 async function deviceDetail(id, env) {

@@ -39,28 +39,42 @@ function timeTicks(from, to) {
   return ticks;
 }
 
+// How far apart a line's points really are, in seconds: the pace its sensor measures at.
+export function pace(points, from = 0, to = points.length) {
+  const gaps = [];
+  for (let i = Math.max(from, 0) + 1; i < Math.min(to, points.length); i++) gaps.push(points[i][0] - points[i - 1][0]);
+  return gaps.sort((a, b) => a - b)[gaps.length >> 1] || 0;
+}
+// A silence of this long breaks a line: three hours, or three measures of a sensor that measures seldom.
+export const longGap = (points) => Math.max(3 * 3600, 3 * pace(points));
+
 // The curve drawn through single measures. They come in steps of 0.06 °C, which would look like a saw.
-// Around every measure a parabola is fitted to those within SMOOTH_S, the near ones counting more: unlike
-// an average it keeps the bends where they are. With fewer than five measures around, they stay as they are.
-const SMOOTH_S = 40 * 60;
+// Around every measure a parabola is fitted to those less than SMOOTH_STEPS measuring intervals away, the
+// near ones counting more: unlike an average it keeps the bends where they are. The interval is the one
+// found in the data around that point, so it follows a sensor whose setting changes. With fewer than
+// five measures around, they stay as they are.
+const SMOOTH_STEPS = 4;
+// It never leaves a measure by more than the sensor's own step: what is larger is real, and stays.
+const SENSOR_STEP = 0.0625;
 export function smooth(points, maxGap = Infinity) {
   let first = 0;
   const part = points.map((p, i) => (i && (p[1] == null || points[i - 1][1] == null || p[0] - points[i - 1][0] > maxGap) ? (first = i) : first));
   return points.map(([t, v], i) => {
-    if (v == null) return [t, v];
+    const reach = SMOOTH_STEPS * pace(points, i - 4, i + 5);
+    if (v == null || !reach) return [t, v];
     const s = [0, 0, 0, 0, 0], b = [0, 0, 0];   // sums for the weighted least squares
     let n = 0;
     const add = (j) => {
-      const x = (points[j][0] - t) / SMOOTH_S, w = (1 - Math.abs(x) ** 3) ** 3;
+      const x = (points[j][0] - t) / reach, w = (1 - Math.abs(x) ** 3) ** 3;
       for (let k = 0; k < 5; k++) s[k] += w * x ** k;
       for (let k = 0; k < 3; k++) b[k] += w * x ** k * (points[j][1] - v);
       n++;
     };
-    for (let j = i; j >= 0 && part[j] === part[i] && t - points[j][0] < SMOOTH_S; j--) add(j);
-    for (let j = i + 1; j < points.length && part[j] === part[i] && points[j][0] - t < SMOOTH_S; j++) add(j);
+    for (let j = i; j >= 0 && part[j] === part[i] && t - points[j][0] < reach; j--) add(j);
+    for (let j = i + 1; j < points.length && part[j] === part[i] && points[j][0] - t < reach; j++) add(j);
     const c0 = s[2] * s[4] - s[3] * s[3], c1 = s[2] * s[3] - s[1] * s[4], c2 = s[1] * s[3] - s[2] * s[2];
     const det = s[0] * c0 + s[1] * c1 + s[2] * c2;
-    return n < 5 || Math.abs(det) < 1e-9 ? [t, v] : [t, v + (b[0] * c0 + b[1] * c1 + b[2] * c2) / det];
+    return n < 5 || Math.abs(det) < 1e-9 ? [t, v] : [t, v + Math.max(-SENSOR_STEP, Math.min(SENSOR_STEP, (b[0] * c0 + b[1] * c1 + b[2] * c2) / det))];
   });
 }
 
