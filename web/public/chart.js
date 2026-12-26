@@ -108,15 +108,12 @@ export function drawChart(host, series, options) {
   tip.hidden = true;
   host.append(tip);
 
+  // Only where the line is drawn: before it begins, after it ends and inside a break there is nothing to read.
   const valueAt = (q, t) => {
-    const pts = q.points;
-    let i = pts.findIndex((p) => p[0] >= t);
-    if (i < 0) { const last = pts.at(-1); return last && last[1] != null && t - last[0] <= 1800 ? last[1] : null; }
-    const b = pts[i], a = pts[i - 1];
-    if (b[1] == null) return null;
-    if (!a) return b[0] - t <= 1800 ? b[1] : null;
-    // Inside a break of the line there is nothing to read.
-    if (a[1] == null || b[0] - a[0] > (q.maxGap || 6 * 3600)) return Math.min(t - a[0], b[0] - t) <= 900 ? (t - a[0] < b[0] - t ? a[1] : b[1]) : null;
+    const i = q.points.findIndex((p) => p[0] >= t), b = q.points[i], a = q.points[i - 1];
+    if (!b || b[1] == null) return null;
+    if (b[0] === t) return b[1];
+    if (!a || a[1] == null || a[0] < options.from || b[0] > options.to || b[0] - a[0] > (q.maxGap || Infinity)) return null;
     return a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0]);
   };
   const hide = () => { cursor.setAttribute("visibility", "hidden"); dots.forEach((c) => c.setAttribute("visibility", "hidden")); tip.hidden = true; };
