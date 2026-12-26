@@ -446,6 +446,8 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .ranges button.season i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .ranges .primavera i { background: #7fbf6a; } .ranges .estate i { background: #f2c230; } .ranges .autunno i { background: #d9772b; } .ranges .inverno i { background: #6f9fd8; }
 .ranges button:not(.on):hover { background: var(--hover); }
+/* On a small PC screen all the buttons stay on one line. */
+@media (min-width: 1200px) and (max-width: 1500px) { .chart-panel.fill .ranges button { padding-inline: 11px; } }
 button.key:hover { background: var(--hover); border-radius: 8px; }
 .heat { transition: background .15s; }
 .heat:hover { background: var(--hover); }

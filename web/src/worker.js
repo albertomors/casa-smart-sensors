@@ -868,9 +868,13 @@ async function calibrationAlerts(devices, env, t) {
   return alerts;
 }
 
+// How far before a chart's beginning the heating is worked out: it may have been on already.
+const HEAT_LEAD_S = 12 * 3600;
+
 function bucketFor(hours) {
   // Keep a chart to a few hundred points whatever the range.
-  // Half an hour at least: two sensors in one room wake at different moments and must land in one bucket to be averaged.
+  if (hours <= 6) return 600;
+  // Half an hour from a day on: two sensors in one room wake at different moments and must land in one bucket to be averaged.
   if (hours <= 48) return 1800;
   if (hours <= 24 * 8) return 3600;
   if (hours <= 24 * 32) return 3 * 3600;
@@ -891,17 +895,22 @@ async function history(url, env) {
   // The same window some days back, to set a period against the same one a year earlier.
   const back = Math.min(Math.max(Math.round(Number(url.searchParams.get("back_days")) || 0), 0), 3660) * 86400;
   const t = (set ? to : now()) - back;
-  const { results } = await env.DB.prepare(
-    `SELECT p.room AS room, CAST(r.ts / ?1 AS INTEGER) * ?1 AS t, AVG(r.temp_c + d.offset_c) AS temp
+  // Each point stands at the mean moment of its readings.
+  const sql = `SELECT p.room AS room, CAST(r.ts / ?1 AS INTEGER) AS k, CAST(AVG(r.ts) AS INTEGER) AS t, AVG(r.temp_c + d.offset_c) AS temp
      FROM placements p
      CROSS JOIN readings r ON r.device_id = p.device_id AND r.ts >= MAX(p.from_ts + ${SETTLE_S}, ?2) AND r.ts <= MIN(COALESCE(p.to_ts - 1, ?4), ?4)
      JOIN devices d ON d.id = r.device_id
      WHERE r.temp_c IS NOT NULL AND (?3 IS NULL OR p.room = ?3)
-     GROUP BY p.room, t ORDER BY t`
-  ).bind(bucket, t - hours * 3600, room, t).all();
-  const rooms = {};
-  for (const r of results) (rooms[r.room] ||= []).push([r.t, Math.round(r.temp * 100) / 100]);
-  return json({ bucket, from: t - hours * 3600, to: t, rooms });
+     GROUP BY p.room, k ORDER BY k`;
+  const read = (size, start, which) => env.DB.prepare(sql).bind(size, start, which, t).all();
+  // The thermostat acts on single measures: averages of half an hour hide the moments it starts at.
+  // So its room also comes five minutes at a time (sensors sharing it are still averaged), for ranges
+  // fine enough to see the heating go on and off.
+  const thermo = bucket <= 3600 && !back ? (await getHeating(env)).room : null;
+  const [{ results }, heat] = await Promise.all([read(bucket, t - hours * 3600, room), thermo ? read(300, t - hours * 3600 - HEAT_LEAD_S, thermo) : null]);
+  const rooms = {}, point = (r) => [r.t, Math.round(r.temp * 100) / 100];
+  for (const r of results) (rooms[r.room] ||= []).push(point(r));
+  return json({ bucket, from: t - hours * 3600, to: t, rooms, heat: heat ? heat.results.map(point) : [] });
 }
 
 async function deviceDetail(id, env) {

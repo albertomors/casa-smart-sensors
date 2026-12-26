@@ -219,13 +219,14 @@ function thresholdAt(ts) {
 }
 
 // When the heating was on, from the thermostat room's readings: the thermostat starts it when
-// the room is `hysteresis` (0.3 °C) below the threshold and stops it at the threshold.
+// the room is `hysteresis` (0.3 °C) below the threshold, or lower, and stops it at the threshold.
+// The points are single measures (`heat` of /api/history), compared to 0.1 °C as the page shows them.
 // Nothing measures the boiler itself: the rule is the thermostat's, the readings are our sensor's.
-function heatingBands(points, maxGap) {
+function heatingBands(points, maxGap = 3 * 3600) {
   const bands = [];
   let on = null, prev = null;
-  for (const [t, v] of points) {
-    if (v == null) continue;
+  for (const [t, exact] of points) {
+    const v = Math.round(exact * 10) / 10;
     if (on != null && prev != null && t - prev > maxGap) { bands.push([on, prev]); on = null; }
     const thr = thresholdAt(t);
     if (on == null && v <= thr - state.heating.hysteresis + 1e-9) on = t;
@@ -252,15 +253,15 @@ function thresholdSeries(from, to) {
 function heatingNow() {
   const room = state.heating.room;
   if (!room) return null;
-  const pts = trends?.rooms?.[room] || [];
+  const pts = trends?.heat || [];
   const last = pts.at(-1);
   // The last measure counts as long as the sensor is in that room on the map, and no longer: once
   // it has been moved out (or is on the charger, which warms it) nobody knows what the thermostat sees.
   const there = state.devices.filter((d) => d.room === room && !d.charging);
   if (!last || !there.length) return { room, known: false };
   // Just arrived there: until its first measure that counts, the last one is some other sensor's, or from another time.
-  if (last[0] + (trends.bucket || 1800) <= Math.min(...there.map((d) => d.placed_since))) return { room, known: false, soon: true };
-  const bands = heatingBands(pts, 3 * 3600);
+  if (last[0] <= Math.min(...there.map((d) => d.placed_since))) return { room, known: false, soon: true };
+  const bands = heatingBands(pts);
   return { room, known: true, on: bands.length > 0 && bands.at(-1)[1] === last[0], old: there.every((d) => d.offline) ? last[0] : null, threshold: thresholdAt(state.now) };
 }
 
@@ -809,7 +810,7 @@ function renderHome() {
   map.append(buildMap(devices));
 }
 
-const RANGES = [[24, "24 ore"], [168, "7 giorni"], [720, "1 mese"]];
+const RANGES = [[6, "6 ore"], [24, "24 ore"], [168, "7 giorni"], [720, "1 mese"]];
 // Seasons by the calendar of the weather: three whole months each, from this first month.
 const SEASONS = [["primavera", "Primavera", 2], ["estate", "Estate", 5], ["autunno", "Autunno", 8], ["inverno", "Inverno", 11]];
 let range = 24;         // hours back from now, or the name of a season
@@ -920,7 +921,7 @@ async function renderRoom(id) {
     }
     const out = outsideSeries(h.bucket);
     if (out) { series.push(out); key.push(`<span><i class="dash" style="border-color:var(--muted)"></i>Esterno</span>`); }
-    const bands = await heatingFor(id, h);
+    const bands = heatingBands(h.heat);
     if (state.heating.room === id && h.bucket <= 3600) { series.push(thresholdSeries(h.from, h.to)); key.push(`<span><i class="dash" style="border-color:var(--warm)"></i>Soglia del termostato</span>`); }
     if (bands.length) key.push(`<span><i class="heat-key"></i>Riscaldamento acceso (stima)</span>`);
     if (!host.isConnected) return;
@@ -929,19 +930,6 @@ async function renderRoom(id) {
   } catch (e) {
     host.innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }
-}
-
-// Periods with the heating on for a chart, from the thermostat room over the same range.
-// Only for ranges fine enough to see single heating cycles.
-async function heatingFor(roomId, h) {
-  const thermo = state.heating.room;
-  if (!thermo || h.bucket > 3600) return [];
-  let pts = h.rooms[thermo];
-  if (!pts && roomId && roomId !== thermo) {
-    const hours = Math.round((h.to - h.from) / 3600);
-    pts = (await api(`/api/history?room=${thermo}&hours=${hours}`).catch(() => null))?.rooms?.[thermo];
-  }
-  return heatingBands(pts || [], Math.max(h.bucket * 3, 3 * 3600));
 }
 
 // Distinct line colours for the comparison of rooms.
@@ -979,7 +967,7 @@ async function renderCompare() {
     const out = outsideSeries(h.bucket);
     if (out && !hidden.has("out")) series.push(out);
     if (!series.some((s) => !s.dashed)) series.unshift({ label: "", color: "transparent", points: [] });
-    const bands = await heatingFor(null, h);
+    const bands = heatingBands(h.heat);
     drawChart(host, series, { from: h.from, to: h.to, bands, empty: !rooms.length });
     const key = rooms.map((r) => `<button class="key ${hidden.has(r.id) ? "off" : ""}" data-id="${r.id}"><i style="border-color:${color(r)}"></i>${esc(r.label)}</button>`);
     if (out) key.push(`<button class="key ${hidden.has("out") ? "off" : ""}" data-id="out"><i class="dash" style="border-color:var(--muted)"></i>Esterno</button>`);

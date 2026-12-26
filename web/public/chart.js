@@ -20,12 +20,12 @@ function timeTicks(from, to) {
   const hours = (to - from) / 3600;
   const ticks = [];
   if (hours <= 48) {
-    const step = hours <= 26 ? 3 : 6;
+    const step = hours <= 8 ? 1 : hours <= 26 ? 3 : 6;
     const d = new Date(from * 1000);
     d.setMinutes(0, 0, 0);
     d.setHours(Math.ceil((d.getHours() + (d.getTime() / 1000 < from ? 1 : 0)) / step) * step);
     for (; d.getTime() / 1000 <= to; d.setHours(d.getHours() + step))
-      ticks.push([d.getTime() / 1000, d.getHours() === 0 ? `${d.getDate()}/${d.getMonth() + 1}` : `${two(d.getHours())}:00`]);
+      ticks.push([d.getTime() / 1000, `${two(d.getHours())}:00`]);
   } else {
     const step = hours <= 24 * 8 ? 1 : hours <= 24 * 32 ? 5 : 30;
     const d = new Date(from * 1000);
