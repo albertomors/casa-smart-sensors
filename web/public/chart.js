@@ -39,7 +39,32 @@ function timeTicks(from, to) {
   return ticks;
 }
 
-// series: [{ label, color, points: [[ts, value]], dashed?, unit }]
+// The curve drawn through single measures. They come in steps of 0.06 °C, which would look like a saw.
+// Around every measure a parabola is fitted to those within SMOOTH_S, the near ones counting more: unlike
+// an average it keeps the bends where they are. With fewer than five measures around, they stay as they are.
+const SMOOTH_S = 40 * 60;
+export function smooth(points, maxGap = Infinity) {
+  let first = 0;
+  const part = points.map((p, i) => (i && (p[1] == null || points[i - 1][1] == null || p[0] - points[i - 1][0] > maxGap) ? (first = i) : first));
+  return points.map(([t, v], i) => {
+    if (v == null) return [t, v];
+    const s = [0, 0, 0, 0, 0], b = [0, 0, 0];   // sums for the weighted least squares
+    let n = 0;
+    const add = (j) => {
+      const x = (points[j][0] - t) / SMOOTH_S, w = (1 - Math.abs(x) ** 3) ** 3;
+      for (let k = 0; k < 5; k++) s[k] += w * x ** k;
+      for (let k = 0; k < 3; k++) b[k] += w * x ** k * (points[j][1] - v);
+      n++;
+    };
+    for (let j = i; j >= 0 && part[j] === part[i] && t - points[j][0] < SMOOTH_S; j--) add(j);
+    for (let j = i + 1; j < points.length && part[j] === part[i] && points[j][0] - t < SMOOTH_S; j++) add(j);
+    const c0 = s[2] * s[4] - s[3] * s[3], c1 = s[2] * s[3] - s[1] * s[4], c2 = s[1] * s[3] - s[2] * s[2];
+    const det = s[0] * c0 + s[1] * c1 + s[2] * c2;
+    return n < 5 || Math.abs(det) < 1e-9 ? [t, v] : [t, v + (b[0] * c0 + b[1] * c1 + b[2] * c2) / det];
+  });
+}
+
+// series: [{ label, color, points: [[ts, value]], dashed?, smooth?, unit }]
 // options: { from, to, limit?: { value, label } }
 export function drawChart(host, series, options) {
   host.textContent = "";
@@ -84,9 +109,10 @@ export function drawChart(host, series, options) {
   }
 
   for (const s of series) {
+    s.line = s.smooth ? smooth(s.points, s.maxGap) : s.points;
     let d = "";
     let prev = null;
-    for (const [t, v] of s.points) {
+    for (const [t, v] of s.line) {
       if (v == null || t < options.from || t > options.to) { prev = null; continue; }
       // A long silence breaks the line instead of drawing a false straight segment.
       const gap = prev != null && t - prev > (s.maxGap || Infinity);
@@ -98,7 +124,7 @@ export function drawChart(host, series, options) {
   }
 
   // Hover read-out: the line stays exactly under the pointer and every series shows its
-  // value at that moment, read between its two nearest points.
+  // value at that moment, read between its two nearest points. Of a smoothed line it tells the nearest real measure.
   const shown = series.filter((q) => !q.step && q.label);
   const cursor = el("line", { y1: pad.t, y2: H - pad.b, class: "chart-cursor", visibility: "hidden" });
   svg.append(cursor);
@@ -110,12 +136,13 @@ export function drawChart(host, series, options) {
 
   // Only where the line is drawn: before it begins, after it ends and inside a break there is nothing to read.
   const valueAt = (q, t) => {
-    const i = q.points.findIndex((p) => p[0] >= t), b = q.points[i], a = q.points[i - 1];
+    const i = q.line.findIndex((p) => p[0] >= t), b = q.line[i], a = q.line[i - 1];
     if (!b || b[1] == null) return null;
     if (b[0] === t) return b[1];
     if (!a || a[1] == null || a[0] < options.from || b[0] > options.to || b[0] - a[0] > (q.maxGap || Infinity)) return null;
     return a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0]);
   };
+  const measured = (q, t) => q.points.reduce((a, b) => (Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a))[1];
   const hide = () => { cursor.setAttribute("visibility", "hidden"); dots.forEach((c) => c.setAttribute("visibility", "hidden")); tip.hidden = true; };
   svg.addEventListener("pointermove", (ev) => {
     // Through the drawing's own transform: the chart may be shown at a different size than it was drawn.
@@ -134,7 +161,7 @@ export function drawChart(host, series, options) {
       dots[i].setAttribute("visibility", v == null ? "hidden" : "visible");
       if (v == null) return;
       dots[i].setAttribute("cx", px); dots[i].setAttribute("cy", y(v));
-      html += `<span><i style="background:${q.color}"></i>${q.label} <b>${v.toFixed(1).replace(".", ",")} °C</b></span>`;
+      html += `<span><i style="background:${q.color}"></i>${q.label} <b>${(q.smooth ? measured(q, t) : v).toFixed(1).replace(".", ",")} °C</b></span>`;
     });
     tip.innerHTML = html;
     tip.hidden = false;

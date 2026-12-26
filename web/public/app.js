@@ -1,6 +1,6 @@
 import { HOUSE, ROOMS, labelPoint, roomAt, roomBox, roomById, roomCenter } from "/house.js";
 import { NEWS } from "/news.js";
-import { drawChart } from "/chart.js";
+import { drawChart, smooth } from "/chart.js";
 
 const view = document.getElementById("view");
 const NS = "http://www.w3.org/2000/svg";
@@ -79,7 +79,7 @@ const dateOf = (ts) => { const d = new Date(ts * 1000); return `${d.getDate()}/$
 
 // Small line of the last 24 hours, drawn to its own range so the shape is readable.
 function spark(points, from, to) {
-  const pts = (points || []).filter((p) => p[0] >= from && p[1] != null);
+  const pts = smooth((points || []).filter((p) => p[0] >= from && p[1] != null), 3 * 3600);
   if (pts.length < 2) return `<svg class="spark" viewBox="0 0 120 38" aria-hidden="true"></svg>`;
   const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
   const span = Math.max(hi - lo, 1);
@@ -917,11 +917,11 @@ async function renderRoom(id) {
     if (!host.isConnected) return;
     const points = h.rooms[id] || [];
     // A long silence breaks the line: that is a period with no sensor in the room.
-    const series = [{ label: room.label, color: "var(--ink)", points, maxGap: Math.max(h.bucket * 3, 3 * 3600) }];
+    const series = [{ label: room.label, color: "var(--ink)", points, smooth: h.bucket <= 1800, maxGap: Math.max(h.bucket * 3, 3 * 3600) }];
     const key = [`<span><i style="border-color:var(--ink)"></i>${esc(room.label)}</span>`];
     const before = await yearBefore(id);
     if (before) {
-      if (before[id]?.length) series.unshift({ label: `${room.label}, un anno fa`, color: faded("var(--ink)"), points: before[id], maxGap: Math.max(h.bucket * 3, 3 * 3600) });
+      if (before[id]?.length) series.unshift({ label: `${room.label}, un anno fa`, color: faded("var(--ink)"), points: before[id], smooth: h.bucket <= 1800, maxGap: Math.max(h.bucket * 3, 3 * 3600) });
       key.push(before[id]?.length ? YEAR_NOTE.some : YEAR_NOTE.none);
     }
     const out = outsideSeries(h.bucket);
@@ -966,10 +966,10 @@ async function renderCompare() {
     if (!host.isConnected) return;
     const rooms = ROOMS.filter((r) => h.rooms[r.id]?.length);
     const color = (r) => ROOM_COLORS[ROOMS.indexOf(r) % ROOM_COLORS.length];
-    const series = rooms.filter((r) => !hidden.has(r.id)).map((r) => ({ label: r.label, color: color(r), points: h.rooms[r.id], maxGap: Math.max(h.bucket * 3, 3 * 3600) }));
+    const series = rooms.filter((r) => !hidden.has(r.id)).map((r) => ({ label: r.label, color: color(r), points: h.rooms[r.id], smooth: h.bucket <= 1800, maxGap: Math.max(h.bucket * 3, 3 * 3600) }));
     const before = await yearBefore(null);
     const old = before ? rooms.filter((r) => !hidden.has(r.id) && before[r.id]?.length) : [];
-    series.unshift(...old.map((r) => ({ label: `${r.label}, un anno fa`, color: faded(color(r)), points: before[r.id], maxGap: Math.max(h.bucket * 3, 3 * 3600) })));
+    series.unshift(...old.map((r) => ({ label: `${r.label}, un anno fa`, color: faded(color(r)), points: before[r.id], smooth: h.bucket <= 1800, maxGap: Math.max(h.bucket * 3, 3 * 3600) })));
     const out = outsideSeries(h.bucket);
     if (out) series.push(out);
     if (!series.some((s) => !s.dashed)) series.unshift({ label: "", color: "transparent", points: [] });
